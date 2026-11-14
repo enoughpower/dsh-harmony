@@ -76,7 +76,7 @@ export class CardSync {
     }
     if (session !== null) {
       base['sessionTitle'] = session.title.length > 0 ? session.title : '（未命名会话）';
-      base['sessionStatus'] = (session.running ? '进行中 · ' : '已结束 · ') + session.turns + ' 轮 · ' + session.steps + ' 步';
+      base['sessionStatus'] = session.running ? '进行中' : '已结束';
       base['sessionMeta'] = CardSync.relativeLabel(session.updatedAt);
     }
     return base;

@@ -200,9 +200,14 @@ interface SearchResultWire {
 interface PageValue {
   records?: HistoryRecord[];
 }
+interface PageErrorBody {
+  code?: string;
+  message?: string;
+}
 interface PageResultBody {
   ok?: boolean;
   value?: PageValue;
+  error?: PageErrorBody;
 }
 interface PageResultWire {
   result?: PageResultBody;
@@ -441,11 +446,10 @@ export class PocketApi {
         if (it.sessionId !== undefined && it.sessionId.length > 0 && archived.indexOf(it.sessionId) >= 0) {
           continue;
         }
+        // 空白会话由服务端 blank 字段标记（上面的 continue 已处理）；
+        // 旧逻辑依赖 projections.sessionStats 的轮/步，服务端已下线该投影，不能再据此过滤，
+        // 否则所有已结束会话都会被误隐藏。
         const stats = it.projections?.values?.sessionStats;
-        // 隐藏空白/未使用会话（0 轮 0 步且未运行，stats 缺失时按 0 处理）
-        if ((stats?.turns ?? 0) === 0 && (stats?.steps ?? 0) === 0 && it.running !== true) {
-          continue;
-        }
         tasks.push({
           sessionId: it.sessionId ?? '',
           cwd: it.cwd ?? '',
@@ -567,22 +571,51 @@ export class PocketApi {
     }
   }
 
-  /** 拉取会话历史(最近消息，用于详情页进度/摘要)。走 session/page 新协议。 */
+  /** 从 session/page 错误文案里取可用游标。
+   *  新协议: "session history cut 9007199254740991 exceeds <cursor>"；
+   *  旧协议: "session page through seq 9007199254740991 is past cursor <cursor>"。
+   *  取不到返回 -1。 */
+  private static cursorOfPageError(text: string): number {
+    const m = text.match(/(?:past cursor|exceeds)\s+(\d+)/);
+    if (m === null || m.length < 2) {
+      return -1;
+    }
+    const n = Number(m[1]);
+    return Number.isSafeInteger(n) && n >= 0 ? n : -1;
+  }
+
+  /** session/page 是否返回了成功体（含空会话）。 */
+  private static pageSucceeded(text: string): boolean {
+    if (text.startsWith('请求异常')) {
+      return false;
+    }
+    try {
+      const parsed = JSON.parse(text) as PageResultWire;
+      return parsed.result?.ok !== false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** 拉取会话历史(最近消息，用于详情页进度/摘要)。走 session/page。
+   *  新协议省略 throughSeq（服务端取日志末尾）；旧协议要求显式游标，按错误里的游标重试一次。 */
   static async sessionHistory(base: string, pin: string, sessionId: string, maxMessages: number = 20): Promise<SessionHistoryResult> {
     const b = base.replace(/\/+$/, '');
     const addr: SessionAddress = { 'kind': 'session', 'sessionId': sessionId };
-    const args: Record<string, Object> = {
-      'address': addr,
-      'throughSeq': 9007199254740991,
-      'maxMessages': maxMessages
-    };
+    // 1) 新协议：不传 throughSeq，服务端用日志末尾
+    let args: Record<string, Object> = { 'address': addr, 'maxMessages': maxMessages };
     let r = await PocketApi.rpc(b, pin, 'session/page', 'dsh-harmony-hist', 'request', args, 12000);
-    if (r.code === 200) {
-      const m = r.text.match(/past cursor (\d+)/);
-      if (m !== null && m.length > 1) {
-        args['throughSeq'] = Number(m[1]);
-        r = await PocketApi.rpc(b, pin, 'session/page', 'dsh-harmony-hist', 'request', args, 12000);
-      }
+    let cursor = PocketApi.pageSucceeded(r.text) ? -1 : PocketApi.cursorOfPageError(r.text);
+    if (cursor < 0 && !PocketApi.pageSucceeded(r.text)) {
+      // 2) 旧协议：显式大游标，让服务端报出真实游标
+      args = { 'address': addr, 'throughSeq': 9007199254740991, 'maxMessages': maxMessages };
+      r = await PocketApi.rpc(b, pin, 'session/page', 'dsh-harmony-hist', 'request', args, 12000);
+      cursor = PocketApi.pageSucceeded(r.text) ? -1 : PocketApi.cursorOfPageError(r.text);
+    }
+    if (cursor >= 0) {
+      // 3) 游标越界：按服务端给出的游标重取一次
+      args = { 'address': addr, 'throughSeq': cursor, 'maxMessages': maxMessages };
+      r = await PocketApi.rpc(b, pin, 'session/page', 'dsh-harmony-hist', 'request', args, 12000);
     }
     if (r.code !== 200) {
       return { messages: [], error: '服务返回 HTTP ' + String(r.code) + (r.text.startsWith('请求异常') ? ' ' + r.text : '') };
@@ -592,7 +625,12 @@ export class PocketApi {
     }
     try {
       const parsed = JSON.parse(r.text) as PageResultWire;
-      const records = parsed.result?.value?.records ?? [];
+      const body = parsed.result;
+      if (body !== undefined && body.ok === false) {
+        const msg = body.error?.message ?? '';
+        return { messages: [], error: msg.length > 0 ? msg : '服务拒绝 session/page 请求' };
+      }
+      const records = body?.value?.records ?? [];
       const messages: SessionMessage[] = [];
       const fold = (content: HistoryMsgTextPart[] | string | undefined): FoldedMsg => {
         let contentText = '';
