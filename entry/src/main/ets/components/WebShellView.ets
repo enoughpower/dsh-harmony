@@ -54,7 +54,7 @@ export struct WebShellView {
   private pollWebTheme(): void {
     const js = "(function(){" +
       "function bg(el){var c=getComputedStyle(el).backgroundColor;" +
-      "var m=c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);return m?m:null;}" +
+      "var m=c.match(/rgba?\\(([0-9]+),\\s*([0-9]+),\\s*([0-9]+)/);return m?m:null;}" +
       "var m=bg(document.body)||bg(document.documentElement);" +
       "if(!m||m[1]==='0'&&m[2]==='0'&&m[3]==='0'){return -1;}" +
       "var lum=0.299*(+m[1])+0.587*(+m[2])+0.114*(+m[3]);" +
@@ -68,6 +68,23 @@ export struct WebShellView {
         }
       }).catch(() => {});
     } catch (e) {}
+  }
+
+/** DSH web 窄屏(<768px)移动端外壳的 grid 为 "侧栏 1fr | 中间 0 | 右栏 0"：
+   *  侧栏抽屉收起时中间列被压成 0 宽，整页只剩空白。补一条样式：
+   *  仅在「移动导航 + 侧栏收起」时把中间列恢复为整宽，抽屉打开时保持原样。 */
+  private injectMobileLayoutFix(): void {
+    const js = "(function(){try{var id='dsh-harmony-mobile-fix';" +
+      "if(document.getElementById(id)){return;}" +
+      "var s=document.createElement('style');s.id=id;" +
+      "s.textContent='[data-mobile-nav=\"frame\"][data-sidebar-collapsed]" +
+      "{grid-template-columns:0px minmax(0px,1fr) minmax(0px,0px)!important}';" +
+      "(document.head||document.documentElement).appendChild(s);}catch(e){}})();";
+    try {
+      this.controller.runJavaScript(js).catch(() => {
+      });
+    } catch (e) {
+    }
   }
 
   aboutToAppear(): void {
@@ -202,7 +219,7 @@ export struct WebShellView {
             .onProgressChange((event: OnProgressChangeEvent) => { this.progress = event.newProgress; })
             .onPageBegin(() => { this.loading = true; })
             .onDownloadStart((event: OnDownloadStartEvent) => { this.saveDshDownload(event.url ?? ''); })
-            .onPageEnd(() => { this.loading = false; this.failed = false; this.pollWebTheme(); })
+            .onPageEnd(() => { this.loading = false; this.failed = false; this.pollWebTheme(); this.injectMobileLayoutFix(); })
             .onTitleReceive((event: OnTitleReceiveEvent) => {
               const t = event.title ?? '';
               if (t.length > 0) this.title = t;
