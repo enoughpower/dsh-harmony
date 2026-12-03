@@ -1,4 +1,4 @@
-import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, common, Permissions, Want } from '@kit.AbilityKit';
 import { router, promptAction } from '@kit.ArkUI';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
@@ -837,6 +837,8 @@ struct Index {
     try {
       if (!await this.ensureCameraPermission()) {
         hilog.warn(DOMAIN, TAG, 'camera permission denied');
+        // 系统在用户拒绝后不会再次弹授权窗，必须给出明确出口，否则点了像没反应
+        this.showCameraPermissionGuide();
         return;
       }
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -858,18 +860,78 @@ struct Index {
     }
   }
 
+  /** 相机权限的权威状态（checkAccessToken）；部分机型 requestPermissionsFromUser 在已授权时
+   *  仍返回非 0 码，只看 authResults 会误判成「拒绝」。 */
+  private cameraGranted(): boolean {
+    try {
+      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+      const status = abilityAccessCtrl.createAtManager()
+        .checkAccessTokenSync(info.appInfo.accessTokenId, 'ohos.permission.CAMERA');
+      return status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'camera check failed: %{public}s', (e as BusinessError).message);
+      return false;
+    }
+  }
+
   private ensureCameraPermission(): Promise<boolean> {
+    if (this.cameraGranted()) {
+      hilog.info(DOMAIN, TAG, 'camera already granted');
+      return Promise.resolve(true);
+    }
     return new Promise<boolean>((resolve: (ok: boolean) => void) => {
       const atManager = abilityAccessCtrl.createAtManager();
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       atManager.requestPermissionsFromUser(ctx, ['ohos.permission.CAMERA'] as Permissions[])
         .then((result) => {
           const grants = result.authResults ?? [];
-          resolve(grants.length > 0 && grants[0] === 0);
+          const granted = this.cameraGranted();
+          hilog.info(DOMAIN, TAG, 'camera authResults: %{public}s granted=%{public}s',
+            JSON.stringify(grants), String(granted));
+          resolve((grants.length > 0 && grants[0] === 0) || granted);
         })
-        .catch(() => {
-          resolve(false);
+        .catch((e: BusinessError) => {
+          hilog.warn(DOMAIN, TAG, 'camera request failed: %{public}s', e.message);
+          resolve(this.cameraGranted());
         });
+    });
+  }
+
+  /** 相机权限被拒后的引导：系统不会再弹授权窗，需要去设置里开启，或改用手动输入。 */
+  private showCameraPermissionGuide(): void {
+    promptAction.showDialog({
+      title: '需要相机权限',
+      message: '扫码需要使用相机。可在系统「设置 → 应用和元服务 → 口袋工作台 → 权限」中允许「相机」，或改用手动输入连接地址。',
+      buttons: [
+        { text: '手动输入', color: '#4D6BFE' },
+        { text: '去设置', color: '#4D6BFE' }
+      ]
+    }).then((res) => {
+      if (res.index === 0) {
+        if (this.wide) {
+          this.pushLeft('settings');
+        } else {
+          router.pushUrl({ url: 'pages/SettingsPage' });
+        }
+      } else if (res.index === 1) {
+        this.openAppPermissionSettings();
+      }
+    }).catch(() => {
+    });
+  }
+
+  /** 跳到系统「应用信息 → 权限」页（HarmonyOS 标准入口）。 */
+  private openAppPermissionSettings(): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const want: Want = {
+      'bundleName': 'com.huawei.hmos.settings',
+      'abilityName': 'com.huawei.hmos.settings.MainAbility',
+      'uri': 'application_info_entry',
+      'parameters': { 'pushParams': 'com.dsh.lite' }
+    };
+    ctx.startAbility(want).catch((e: BusinessError) => {
+      hilog.warn(DOMAIN, TAG, 'open app settings failed: %{public}s', e.message);
+      promptAction.showToast({ message: '请到系统设置中开启相机权限' });
     });
   }
 

@@ -70,19 +70,34 @@ export struct WebShellView {
     } catch (e) {}
   }
 
-/** DSH web 窄屏(<768px)移动端外壳的 grid 为 "侧栏 1fr | 中间 0 | 右栏 0"：
-   *  侧栏抽屉收起时中间列被压成 0 宽，整页只剩空白。补一条样式：
-   *  仅在「移动导航 + 侧栏收起」时把中间列恢复为整宽，抽屉打开时保持原样。 */
+  /** DSH web 窄屏外壳的兜底：旧版把中间列放在第 2 列且被压成 0 宽（侧栏收起时整页空白）。
+   *  新版已把中间列放到第 1 列并自行修好，所以先检测布局特征，只对旧版生效。 */
   private injectMobileLayoutFix(): void {
-    const js = "(function(){try{var id='dsh-harmony-mobile-fix';" +
-      "if(document.getElementById(id)){return;}" +
-      "var s=document.createElement('style');s.id=id;" +
+    const js = "(function(){try{" +
+      "var f=document.querySelector('[data-mobile-nav=\"frame\"]');" +
+      "var c=document.querySelector('.VRNNna_centerCol');" +
+      "if(!f||!c){return 'skip';}" +
+      "if(getComputedStyle(c).gridColumnStart!=='2'){return 'new';}" +
+      "if(c.getBoundingClientRect().width>0){return 'ok';}" +
+      "var id='dsh-harmony-mobile-fix';" +
+      "var s=document.getElementById(id)||document.createElement('style');" +
+      "s.id=id;" +
       "s.textContent='[data-mobile-nav=\"frame\"][data-sidebar-collapsed]" +
       "{grid-template-columns:0px minmax(0px,1fr) minmax(0px,0px)!important}';" +
-      "(document.head||document.documentElement).appendChild(s);}catch(e){}})();";
+      "(document.head||document.documentElement).appendChild(s);" +
+      "return 'patched';" +
+      "}catch(e){return 'err';}})();";
     try {
       this.controller.runJavaScript(js).catch(() => {
       });
+      // SPA 水合可能晚于 onPageEnd，再补一次检测
+      setTimeout(() => {
+        try {
+          this.controller.runJavaScript(js).catch(() => {
+          });
+        } catch (e) {
+        }
+      }, 1500);
     } catch (e) {
     }
   }
