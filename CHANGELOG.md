@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.3（2026-12-03）
+
+- 发布说明见 [release/RELEASE_NOTES.v2.0.3.md](release/RELEASE_NOTES.v2.0.3.md)。
+- 自 v2.0.2 以来的主要变更：
+  - **全新图标**：满幅蓝紫渐变 + 白色「显示器 + 手机」线稿；启用分层图标（前景/背景分离，支持系统视差），前景加柔和投影；同步启动图与测试模块图标。
+  - **修复会话详情取不到消息**：DSH 改了 `session/page` 游标越界文案（`is past cursor` → `cut X exceeds Y`），客户端重试正则失配导致消息恒空；改为省略 `throughSeq` 并兼容新旧文案，失败时透出错误。
+  - **隐藏轮/步统计**：服务端下线 `projections.sessionStats`，四处 UI 不再显示「X 轮 · Y 步」；同时移除据此过滤空白会话的逻辑，修复已结束会话被误隐藏。
+  - **修复控制台 Web 白屏**：窄屏移动外壳把中间列压成 0 宽，注入限定样式在「侧栏收起」时恢复中间列整宽。
+  - **修复主题探针**：注入正则在 TS 字符串里丢转义，每 1.2s 抛 `Invalid regular expression` 且深浅色判定失效，已修正。
+
 ## v2.0.2（2026-09-20）
 
 - 发布说明见 [release/RELEASE_NOTES.v2.0.2.md](release/RELEASE_NOTES.v2.0.2.md)。
