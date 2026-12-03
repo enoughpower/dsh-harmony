@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.4（2026-12-03）
+
+- 发布说明见 [release/RELEASE_NOTES.v2.0.4.md](release/RELEASE_NOTES.v2.0.4.md)。
+- 修复：
+  - **首页扫码无反应**：相机已授权时 `requestPermissionsFromUser` 仍返回非 0 码（实测 `[3]`），旧逻辑误判为拒绝后静默返回；改用 `checkAccessTokenSync` 权威判定 + 复核，真被拒时给「手动输入 / 去设置」引导。
+  - **控制台 Web 白屏回归**：DSH Web `0.2.3-alpha.3` 已把窄屏中间列移到 grid 第 1 列并自修布局，v2.0.3 的无条件兜底会把它压成 0 宽；改为按布局特征判断，只对旧版注入，并延迟复检一次。
+
 ## v2.0.3（2026-12-03）
 
 - 发布说明见 [release/RELEASE_NOTES.v2.0.3.md](release/RELEASE_NOTES.v2.0.3.md)。
